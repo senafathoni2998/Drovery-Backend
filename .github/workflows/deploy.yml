@@ -33,9 +33,14 @@ jobs:
           script: |
             set -e
             cd "${{ secrets.VPS_PATH }}"
+            # The compose files are part of a release: a new image can need a variable that only the
+            # new files pass on. If this clone has diverged, stop here with everything running.
+            git pull --ff-only
             export DOCKER_REGISTRY=senaahmad2998
             export TAG="${{ inputs.tag }}"
             COMPOSE="docker compose -f docker-compose.yml -f docker-compose.prod.yml"
             $COMPOSE pull
-            $COMPOSE up -d
+            $COMPOSE up -d || failed=1
+            $COMPOSE logs --no-log-prefix migrate # says so if the admin account got locked
             $COMPOSE ps
+            exit ${failed:-0}

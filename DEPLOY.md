@@ -40,6 +40,7 @@ Edit `.env`: set `DOMAIN`, and generate strong secrets (the prod boot guard reje
 echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)"   >> .env
 echo "JWT_SECRET=$(openssl rand -hex 32)"          >> .env
 echo "JWT_REFRESH_SECRET=$(openssl rand -hex 32)"  >> .env
+echo "SEED_ADMIN_PASSWORD=$(openssl rand -hex 16)" >> .env   # your login for the admin console
 # (then remove the placeholder lines for those keys)
 ```
 
@@ -88,9 +89,12 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml ps      # all he
 curl -fsS https://$DOMAIN/api/v1/health                                 # {"status":"ok"}
 ```
 
-Open `https://<DOMAIN>` → the admin console. Log in with the seeded admin
-`admin@drovery.com` / `admin123` (the `migrate` one-shot seeds it — **change or remove the seed
-for a real deployment**).
+Open `https://<DOMAIN>` → the admin console. Log in as `admin@drovery.com` with the
+`SEED_ADMIN_PASSWORD` from your `.env`, then try `admin123` as well: it **must be refused**. If it
+works, the image is older than this setting (`v0.1.0` is), so deploy a newer `TAG`.
+
+The seed also creates a demo customer, `demo@drovery.com` / `demo123`, with sample deliveries. Its
+password is public, but it has no more rights than anyone who signs up.
 
 ## 5. Point the mobile app at it
 
@@ -106,12 +110,38 @@ git pull && (cd ../drovery-admin && git pull)
 docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
 
 # pull flow — bump TAG in .env, then:
+git pull   # the compose files are part of the release: they pass on the variables a new image needs
 docker compose -f docker-compose.yml -f docker-compose.prod.yml pull
 docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
 ```
 
 Rollback = set `TAG` back to the previous version and re-run the pull flow. Postgres/Redis data
 persist in named volumes across restarts.
+
+## The admin password
+
+The `migrate` one-shot uses `SEED_ADMIN_PASSWORD` to create `admin@drovery.com`. After that the
+password belongs to the account, and changing `.env` does not touch it.
+
+**Upgrading a server where it is still the old public default, `admin123`:**
+
+1. Add `SEED_ADMIN_PASSWORD` to `.env`, then deploy. The account gets that password and its sessions
+   end (an access token already handed out keeps working for up to 15 minutes). Leave the variable
+   out and compose refuses to start the update; give it a placeholder or fewer than 12 characters
+   and the account is locked, with the reason in `logs migrate`. The site keeps running either way.
+2. Check that `admin123` is refused.
+3. In the console, open **Users** and filter by `ADMIN`, then by `AGENT`. Anyone who knew the old
+   password could have promoted another account, and this does not undo that.
+
+**Changing it later, or lost it:** put the new value in `.env`, then lock the account and let the seed
+open it again.
+
+```bash
+COMPOSE="docker compose -f docker-compose.yml -f docker-compose.prod.yml"
+echo "UPDATE users SET \"passwordHash\" = 'locked-by-seed' WHERE email = 'admin@drovery.com';" \
+  | $COMPOSE exec -T postgres psql -U postgres -d drovery
+$COMPOSE run --rm migrate
+```
 
 ## 7. Automatic deploy (CI/CD via SSH)
 
@@ -128,7 +158,7 @@ pull-flow for you — so a release is: tag → images publish → click Deploy.
 | `VPS_PATH` | the `drovery-backend` directory on the VPS (where `.env` lives) |
 
 **Run it:** Actions → *Deploy to VPS* → *Run workflow* → enter the image tag (`latest`, a
-`vX.Y.Z`, or a `sha-<short>`). It runs `docker compose … pull && up -d` with
+`vX.Y.Z`, or a `sha-<short>`). It runs `git pull --ff-only`, then `docker compose … pull && up -d` with
 `DOCKER_REGISTRY=senaahmad2998` and that `TAG`, then prints `ps`.
 
 It's **manual by design** (a human gates each prod deploy). For fully-automatic

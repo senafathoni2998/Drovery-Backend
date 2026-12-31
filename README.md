@@ -247,6 +247,7 @@ This creates:
 | Resource | Details |
 |----------|---------|
 | **Demo user** | `demo@drovery.com` / password: `demo123` |
+| **Admin user** | `admin@drovery.com` / password: `admin123`, local development only. In production the seed demands `SEED_ADMIN_PASSWORD` ([DEPLOY.md](DEPLOY.md)) |
 | **6 deliveries** | Various statuses: `IN_TRANSIT`, `PICKUP_IN_PROGRESS`, `DELIVERED`, `CANCELED` |
 | **2 payment methods** | Mock Visa (`4242`) and Mastercard (`5353`) |
 
