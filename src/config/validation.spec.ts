@@ -23,6 +23,20 @@ describe('config validation', () => {
     expect(() => validate(cfg)).toThrow();
   });
 
+  describe('TRUST_PROXY_HOPS', () => {
+    it.each(['true', '-1', '1.5', 'loopback'])('refuses "%s"', (hops) => {
+      expect(() => validate({ ...base(), TRUST_PROXY_HOPS: hops })).toThrow(
+        /TRUST_PROXY_HOPS must be a whole number/,
+      );
+    });
+
+    it.each([undefined, '', '0', '1', '2'])('accepts %p', (hops) => {
+      expect(() =>
+        validate({ ...base(), TRUST_PROXY_HOPS: hops }),
+      ).not.toThrow();
+    });
+  });
+
   describe('production boot guards', () => {
     it('refuses to boot with a weak/placeholder JWT secret', () => {
       expect(() => validate({ ...base(), NODE_ENV: 'production' })).toThrow(

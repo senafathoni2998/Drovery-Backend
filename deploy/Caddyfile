@@ -4,6 +4,15 @@
 #   • WebSocket upgrades (mobile tracking at "/", support chat at "/ws/support") → api
 #   • /api/*  (the REST API, prefix /api/v1)                                     → api
 #   • everything else (the operator console SPA)                                → admin
+{
+	servers {
+		# Proxies in front of Caddy, such as a CDN. Caddy keeps the X-Forwarded-For they send and
+		# replaces everyone else's. Set TRUSTED_PROXIES in .env ("Client IPs" in DEPLOY.md); the
+		# default trusts nobody but this machine.
+		trusted_proxies static {$TRUSTED_PROXIES:127.0.0.1/32}
+	}
+}
+
 {$DOMAIN} {
 	encode gzip zstd
 

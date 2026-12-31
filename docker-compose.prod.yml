@@ -50,6 +50,9 @@ services:
       DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@pgbouncer:5432/drovery?schema=public
       JWT_SECRET: ${JWT_SECRET:?set a strong JWT_SECRET in .env}
       JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?set a strong JWT_REFRESH_SECRET in .env}
+      # Caddy is the one proxy in front of the API. This lets the rate limiter count per client
+      # instead of counting everyone as Caddy. Behind a CDN too? See "Client IPs" in DEPLOY.md.
+      TRUST_PROXY_HOPS: ${TRUST_PROXY_HOPS:-1}
       # Same-origin admin needs no CORS; set this only if you serve the console on another host.
       CORS_ORIGINS: ${CORS_ORIGINS:-}
       # Demo/global knobs (default off — opt in via .env): SERVICE_AREA_GLOBAL=true makes the whole
@@ -90,6 +93,7 @@ services:
       - '443:443'
     environment:
       DOMAIN: ${DOMAIN:?set DOMAIN (e.g. drovery.example.com) in .env}
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-127.0.0.1/32}
     volumes:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data

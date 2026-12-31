@@ -23,7 +23,8 @@ domain.
   ```bash
   curl -fsSL https://get.docker.com | sh
   ```
-- A **domain** with an `A` (and `AAAA` if you have IPv6) record pointing at the VPS's IP.
+- A **domain** with an `A` record pointing at the VPS's IP (read [Client IPs](#client-ips-and-rate-limits)
+  before you add an `AAAA` one).
   HTTPS won't issue until DNS resolves to the box. Open ports **80** and **443**.
 
 ## 2. Configure
@@ -165,6 +166,37 @@ It's **manual by design** (a human gates each prod deploy). For fully-automatic
 deploy-on-release, change its trigger to `push: { tags: ['v*'] }` — but mind the timing: it
 must run *after* both publish workflows finish, so prefer triggering on the tag in *this* repo
 only once you've confirmed the images are pushed.
+
+## Client IPs and rate limits
+
+Rate limits count per client IP (10 requests a minute per `/auth` route, 100 elsewhere), but behind
+a proxy every request arrives from the proxy. `TRUST_PROXY_HOPS` tells the API how many proxies are
+in front of it, so it can take the client's address from `X-Forwarded-For`. This stack sets it to 1,
+for Caddy. Too low, and all users share one quota. Too high, and a client can invent its own IP.
+
+**Behind Cloudflare or another CDN**, Caddy sees the CDN's address and discards the client's, so
+visitors still share quotas. Add both of these to `.env`, then run `up -d` again:
+
+```bash
+echo "TRUST_PROXY_HOPS=2" >> .env
+echo "TRUSTED_PROXIES=$(curl -fsS https://www.cloudflare.com/ips-v4 | tr '\n' ' ')" >> .env   # the CDN's addresses
+```
+
+**IPv6:** Docker hands visitors who arrive over IPv6 to Caddy under its own gateway address, so they
+all share one quota. Leave the `AAAA` record out, or let the CDN serve IPv6 and reach the VPS over
+IPv4, unless you enable IPv6 on the compose network.
+
+**Check it.** Use up the quota from one machine, then log in from another network (a phone on mobile
+data). The loop must end in `429`, and the phone must still get in:
+
+```bash
+for i in $(seq 11); do curl -s -o /dev/null -w '%{http_code} ' -X POST https://$DOMAIN/api/v1/auth/login; done
+```
+
+Behind a CDN that is not proof enough, because the phone may simply arrive through another of its
+servers. Look at `x-forwarded-for` in the API's last log lines too (`logs --tail 20 api`): counting
+from the right, entry number `TRUST_PROXY_HOPS` must be your own public address. The setting in
+effect is printed when the API starts (`logs api | grep "Client IP"`).
 
 ## Notes
 
