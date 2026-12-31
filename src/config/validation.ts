@@ -29,6 +29,15 @@ export function validate(config: Record<string, unknown>) {
     throw new Error(errors.toString());
   }
 
+  // A typo here would not show up as an error: the rate limiter would just count every
+  // client behind the proxy as one.
+  const hops = config.TRUST_PROXY_HOPS;
+  if (typeof hops === 'string' && hops !== '' && !/^\d+$/.test(hops)) {
+    throw new Error(
+      `TRUST_PROXY_HOPS must be a whole number (how many reverse proxies are in front of the API), got "${hops}"`,
+    );
+  }
+
   // In production, refuse to boot with a weak/default JWT secret.
   if (config.NODE_ENV === 'production') {
     for (const key of ['JWT_SECRET', 'JWT_REFRESH_SECRET'] as const) {

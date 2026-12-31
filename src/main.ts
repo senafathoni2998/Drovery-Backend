@@ -11,18 +11,20 @@ import { tracingEnabled, shutdownTracing } from './common/monitoring/tracing';
 import { ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import { WsAdapter } from '@nestjs/platform-ws';
 import { Logger } from 'nestjs-pino';
 import { AppModule } from './app.module';
 import { i18nValidationExceptionFactory } from './common/validation/validation-exception.factory';
 import { TransformInterceptor } from './common/interceptors/transform.interceptor';
 import { setupSwagger } from './common/swagger';
+import { trustProxies } from './config/trust-proxy';
 
 async function bootstrap() {
   // rawBody: true preserves the unparsed request body so Stripe webhook
   // signatures can be verified (req.rawBody). bufferLogs holds startup logs
   // until the pino logger takes over.
-  const app = await NestFactory.create(AppModule, {
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, {
     rawBody: true,
     bufferLogs: true,
   });
@@ -34,6 +36,9 @@ async function bootstrap() {
   // default to socket.io (also installed), which doesn't speak the {event,data}
   // protocol our ws clients use — they'd connect but never receive frames.
   app.useWebSocketAdapter(new WsAdapter(app));
+
+  // Rate limits count per client, so the API has to know which address is the client's.
+  const clientIp = trustProxies(app);
 
   // Global prefix: api/v1
   const prefix = config.get<string>('apiPrefix', 'api/v1');
@@ -89,6 +94,7 @@ async function bootstrap() {
   if (docsPath) {
     console.log(`API docs: http://localhost:${port}/${docsPath}`);
   }
+  console.log(clientIp);
   console.log(
     `Sentry error tracking: ${sentryEnabled ? 'enabled' : 'disabled (no SENTRY_DSN)'}`,
   );

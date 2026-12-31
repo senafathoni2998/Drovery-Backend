@@ -28,6 +28,11 @@ export default () => ({
   // Unset → wildcard (fine for the native app; lock down before a web client).
   corsOrigins: process.env.CORS_ORIGINS,
 
+  // How many reverse proxies stand between the internet and this process (see
+  // trust-proxy.ts). Default 0: trusting a header no proxy sets would let any client pick
+  // its own IP. Deployments that have a proxy declare it: docker-compose.prod.yml, k8s/base.
+  trustProxyHops: parseInt(process.env.TRUST_PROXY_HOPS || '0', 10),
+
   database: {
     url: process.env.DATABASE_URL,
     // Max connections PER instance in the pg pool. With N API/worker instances,

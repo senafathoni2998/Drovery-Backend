@@ -25,6 +25,9 @@ configMapGenerator:
       - NODE_ENV=production
       - PORT=3000
       - API_PREFIX=api/v1
+      # ingress-nginx is the one proxy in front of the api pods; without this the rate limiter
+      # counts every user as the ingress. A CDN or load balancer before it? See DEPLOY.md, "Client IPs".
+      - TRUST_PROXY_HOPS=1
       - REDIS_HOST=redis
       - REDIS_PORT=6379
       - DATABASE_POOL_MAX=10
