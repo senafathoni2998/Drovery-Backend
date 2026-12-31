@@ -3,11 +3,17 @@ import { PrismaPg } from '@prisma/adapter-pg';
 import { Pool } from 'pg';
 import * as bcrypt from 'bcrypt';
 
+import { seedAdmin } from './seed-admin';
+
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 const prisma = new PrismaClient({ adapter: new PrismaPg(pool as any) });
 
 async function main() {
   console.log('Seeding database...');
+
+  // Admin user for the admin/agent API (role set out-of-band, never via signup). First, so
+  // that a missing production password stops the seed before it has written anything.
+  console.log(await seedAdmin(prisma));
 
   // Create demo user
   const passwordHash = await bcrypt.hash('demo123', 10);
@@ -28,22 +34,6 @@ async function main() {
   });
 
   console.log(`Created user: ${user.email}`);
-
-  // Admin user for the admin/agent API (role set out-of-band, never via signup).
-  const adminHash = await bcrypt.hash('admin123', 10);
-  const admin = await prisma.user.upsert({
-    where: { email: 'admin@drovery.com' },
-    update: { role: 'ADMIN', emailVerified: true },
-    create: {
-      email: 'admin@drovery.com',
-      name: 'Drovery Admin',
-      passwordHash: adminHash,
-      role: 'ADMIN',
-      emailVerified: true,
-      emailVerifiedAt: new Date(),
-    },
-  });
-  console.log(`Created admin: ${admin.email}`);
 
   // Create sample deliveries
   const deliveries = [

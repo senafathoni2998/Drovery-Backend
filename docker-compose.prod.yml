@@ -9,8 +9,9 @@
 #   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
 #
 # Requires a .env (copy .env.prod.example): DOMAIN, strong JWT_SECRET / JWT_REFRESH_SECRET,
-# and POSTGRES_PASSWORD. Caddy routes: WebSocket upgrades + /api/* → api; everything else →
-# the admin SPA. So it's single-origin (no CORS) and the admin image needs no per-domain build.
+# POSTGRES_PASSWORD and SEED_ADMIN_PASSWORD. Caddy routes: WebSocket upgrades + /api/* → api;
+# everything else → the admin SPA. So it's single-origin (no CORS) and the admin image needs no
+# per-domain build.
 
 services:
   postgres:
@@ -34,7 +35,11 @@ services:
   migrate:
     image: ${DOCKER_REGISTRY:-drovery}/drovery-backend:${TAG:-latest}
     environment:
+      NODE_ENV: production
       DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/drovery?schema=public
+      # Password of admin@drovery.com, the operator account the seed creates (see DEPLOY.md).
+      # While it is missing, compose stops here: before it touches a running container.
+      SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:?set SEED_ADMIN_PASSWORD in .env}
 
   api:
     image: ${DOCKER_REGISTRY:-drovery}/drovery-backend:${TAG:-latest}

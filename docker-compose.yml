@@ -85,6 +85,10 @@ services:
     build: .
     command: ['sh', '-c', 'npx prisma migrate deploy && npx prisma db seed']
     environment:
+      # The image defaults to production, where the seed demands a SEED_ADMIN_PASSWORD. This
+      # stack is local, so it gets the documented dev login (admin123) instead.
+      # docker-compose.prod.yml switches the check back on.
+      NODE_ENV: development
       DATABASE_URL: postgresql://postgres:postgres@postgres:5432/drovery?schema=public
     depends_on:
       postgres:
