@@ -20,6 +20,7 @@ import {
 } from './dto';
 import {
   CreatedDeliveryResponseDto,
+  DeliveryListItemDto,
   DeliveryResponseDto,
   PaginatedDeliveriesDto,
 } from './dto/delivery-response.dto';
@@ -44,7 +45,7 @@ export class DeliveriesController {
   }
 
   @Get('active')
-  @ApiOkResponse({ type: [DeliveryResponseDto] })
+  @ApiOkResponse({ type: [DeliveryListItemDto] })
   getActive(@CurrentUser('sub') userId: string) {
     return this.deliveriesService.getActive(userId);
   }

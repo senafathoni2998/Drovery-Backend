@@ -80,6 +80,18 @@ const ACTIVE_STATUSES: DeliveryStatus[] = [
   DeliveryStatus.RETURNING,
 ];
 
+/**
+ * What a list row carries besides the delivery itself: the expected arrival, so that
+ * Home and Orders can show it without fetching every delivery. The position stays out;
+ * it changes every few seconds and is read with a single delivery.
+ *
+ * With the tracking hot-store on, this is the last checkpointed arrival. It trails the
+ * live one findOne() overlays from Redis by up to about CHECKPOINT_INTERVAL_MS.
+ */
+const LIST_INCLUDE = {
+  tracking: { select: { eta: true } },
+} satisfies Prisma.DeliveryInclude;
+
 const MAX_HANDOFF_ATTEMPTS = 5;
 const MAX_TRACKING_ID_TRIES = 5;
 
@@ -735,6 +747,7 @@ export class DeliveriesService {
       Promise.all([
         c.delivery.findMany({
           where,
+          include: LIST_INCLUDE,
           orderBy,
           skip: query.skip,
           take: query.limit,
@@ -836,6 +849,7 @@ export class DeliveriesService {
           userId,
           status: { in: ACTIVE_STATUSES },
         },
+        include: LIST_INCLUDE,
         orderBy: { createdAt: 'desc' },
         take: 5,
       }),

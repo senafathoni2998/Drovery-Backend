@@ -91,8 +91,8 @@ All paths are relative to `…/api/v1`. "Public" = mobile sends `skipAuth`.
 | Promo code preview | `POST /promo/validate` | jwt | `{code, orderTotal}` → `{valid:true, discountAmount, finalTotal, …}` or `{valid:false, reason}` (advisory, always 200). Demo codes: `WELCOME10` (10% ≤ $5), `DRONE5` ($5 off $15+) |
 | Wallet | `GET /wallet` | jwt | `{balance, currency, transactions[]}` — credit balance + paginated ledger. Spend at checkout with `useCredits:true` on `POST /deliveries` (stacked after promo) |
 | Referrals | `GET /referrals` | jwt | `{referralCode, rewardPerReferral, stats, referrals[]}`. Signup accepts an optional `referralCode`; the referee's first delivery credits both parties |
-| Orders list | `GET /deliveries?status&q&sort&page&limit` | jwt | `PaginatedResponse<Delivery>`. `status` ∈ `current` (in-flight) · `scheduled` (upcoming) · `completed` · `canceled` |
-| Home — active | `GET /deliveries/active` | jwt | `Delivery[]` |
+| Orders list | `GET /deliveries?status&q&sort&page&limit` | jwt | `PaginatedResponse<Delivery>`. `status` ∈ `current` (in-flight) · `scheduled` (upcoming) · `completed` · `canceled`. Each row has the expected arrival, `tracking.eta`, and nothing else of the tracking; `tracking` is `null` until the first tracking update |
+| Home — active | `GET /deliveries/active` | jwt | `Delivery[]`, with the same `tracking.eta` |
 | Home — recent | `GET /deliveries/recent` | jwt | `Delivery[]` |
 | Detail / Track-on-map | `GET /deliveries/{id}` | jwt | single Delivery (embeds tracking/workflowSteps/payment) |
 | Track package | `GET /deliveries/track?trackingId=` | jwt | lookup by human tracking ID |
