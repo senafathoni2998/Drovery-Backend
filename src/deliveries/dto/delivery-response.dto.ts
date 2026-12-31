@@ -1,4 +1,4 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, OmitType } from '@nestjs/swagger';
 import {
   DeliveryFailureReason,
   DeliveryStatus,
@@ -104,13 +104,31 @@ export class DeliveryResponseDto {
   createdAt: Date;
   updatedAt: Date;
 
-  // Relations — present on the single-delivery reads (findOne / track), absent on
-  // list rows.
+  // Relations — present on the single-delivery reads (findOne / track). A list row
+  // has only the arrival, see DeliveryListItemDto.
   tracking?: DeliveryTrackingDto | null;
   payment?: PaymentSummaryDto | null;
   proofOfDelivery?: ProofOfDeliveryDto | null;
   rating?: DeliveryRatingDto | null;
   workflowSteps?: WorkflowStepDto[];
+}
+
+/** The part of the tracking a list row carries. */
+export class DeliveryArrivalDto {
+  /** When the drone expects to arrive. */
+  eta: Date | null;
+}
+
+/** A row of GET /deliveries and GET /deliveries/active. */
+export class DeliveryListItemDto extends OmitType(DeliveryResponseDto, [
+  'tracking',
+  'payment',
+  'proofOfDelivery',
+  'rating',
+  'workflowSteps',
+] as const) {
+  /** Null until the first tracking update. */
+  tracking: DeliveryArrivalDto | null;
 }
 
 export class CreatedDeliveryResponseDto extends DeliveryResponseDto {
@@ -122,8 +140,8 @@ export class CreatedDeliveryResponseDto extends DeliveryResponseDto {
 }
 
 export class PaginatedDeliveriesDto {
-  @ApiProperty({ type: [DeliveryResponseDto] })
-  items: DeliveryResponseDto[];
+  @ApiProperty({ type: [DeliveryListItemDto] })
+  items: DeliveryListItemDto[];
   total: number;
   page: number;
   limit: number;

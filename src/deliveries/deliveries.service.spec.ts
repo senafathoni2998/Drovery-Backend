@@ -1902,6 +1902,18 @@ describe('DeliveriesService', () => {
         limit: 20,
       });
     });
+
+    it('brings the expected arrival with each delivery', async () => {
+      prisma.delivery.findMany.mockResolvedValue([]);
+      prisma.delivery.count.mockResolvedValue(0);
+
+      await service.findAll(userId, {} as any);
+
+      const { include } = prisma.delivery.findMany.mock.calls[0][0];
+      // Only the arrival. The position is for the single-delivery reads, which also
+      // overlay the live value a list does not have.
+      expect(include).toEqual({ tracking: { select: { eta: true } } });
+    });
   });
 
   describe('findOne', () => {
@@ -2035,6 +2047,15 @@ describe('DeliveriesService', () => {
       const call = prisma.delivery.findMany.mock.calls[0][0];
       expect(call.where.status.in).toContain(DeliveryStatus.PENDING);
       expect(call.take).toBe(5);
+    });
+
+    it('brings the expected arrival with each delivery', async () => {
+      prisma.delivery.findMany.mockResolvedValue([]);
+
+      await service.getActive(userId);
+
+      const { include } = prisma.delivery.findMany.mock.calls[0][0];
+      expect(include).toEqual({ tracking: { select: { eta: true } } });
     });
   });
 
