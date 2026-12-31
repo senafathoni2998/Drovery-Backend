@@ -191,6 +191,6 @@ export class StripeService {
       payload,
       signature ?? '',
       secret,
-    ) as unknown as StripeEvent;
+    );
   }
 }

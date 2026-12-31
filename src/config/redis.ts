@@ -65,6 +65,8 @@ export function buildRedisOptions(
   const options: RedisOptions = {
     host: resolve<string>('host', 'redis.host', 'localhost')!,
     port: resolve<number>('port', 'redis.port', 6379)!,
+    // ioredis 6 defaults to RESP3; pin RESP2 to keep the v5 wire protocol.
+    protocol: 2,
   };
 
   const password = resolve<string>('password', 'redis.password');

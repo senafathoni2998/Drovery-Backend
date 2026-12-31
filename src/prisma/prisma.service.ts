@@ -32,7 +32,7 @@ export class PrismaService
     // under Postgres `max_connections` — or point DATABASE_URL at PgBouncer.
     const max = parseInt(process.env.DATABASE_POOL_MAX ?? '10', 10);
     const pool = new Pool({ connectionString: process.env.DATABASE_URL, max });
-    super({ adapter: new PrismaPg(pool as any), omit: READER_OMIT });
+    super({ adapter: new PrismaPg(pool), omit: READER_OMIT });
 
     // Only the tiers that issue lag-tolerant reads build the reader: api + dev. The
     // worker (CAS writes + primary reads) and the realtime tier (WS only — its ownership
@@ -59,7 +59,7 @@ export class PrismaService
         max: readerMax,
       });
       this.readerClient = new PrismaClient({
-        adapter: new PrismaPg(readerPool as any),
+        adapter: new PrismaPg(readerPool),
         omit: READER_OMIT,
       });
     }

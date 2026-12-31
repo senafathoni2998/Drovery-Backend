@@ -49,7 +49,7 @@ function start(): void {
   // surface (a user-supplied URL the OTLP exporter parses + 4 instrumentations).
   try {
     const { NodeSDK } = require('@opentelemetry/sdk-node');
-    const { Resource } = require('@opentelemetry/resources');
+    const { resourceFromAttributes } = require('@opentelemetry/resources');
     const {
       ATTR_SERVICE_NAME,
       ATTR_SERVICE_VERSION,
@@ -60,7 +60,7 @@ function start(): void {
       BatchSpanProcessor,
       ParentBasedSampler,
       TraceIdRatioBasedSampler,
-    } = require('@opentelemetry/sdk-trace-base');
+    } = require('@opentelemetry/sdk-trace');
     const {
       OTLPTraceExporter,
     } = require('@opentelemetry/exporter-trace-otlp-http');
@@ -93,8 +93,8 @@ function start(): void {
     // base endpoint as `url` would skip that append → spans POST to the bare root
     // and the collector rejects them.
     const spanProcessor = useConsole
-      ? new SimpleSpanProcessor(new ConsoleSpanExporter())
-      : new BatchSpanProcessor(new OTLPTraceExporter());
+      ? new SimpleSpanProcessor({ exporter: new ConsoleSpanExporter() })
+      : new BatchSpanProcessor({ exporter: new OTLPTraceExporter() });
 
     // Don't trace the high-frequency scrape/probe endpoints — pure noise at scale.
     const ignore = [
@@ -106,7 +106,7 @@ function start(): void {
     ];
 
     const nodeSdk = new NodeSDK({
-      resource: new Resource({
+      resource: resourceFromAttributes({
         [ATTR_SERVICE_NAME]: serviceName,
         [ATTR_SERVICE_VERSION]: process.env.SENTRY_RELEASE ?? 'dev',
       }),

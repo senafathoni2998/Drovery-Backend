@@ -59,6 +59,10 @@ export default tseslint.config(
       // await) and pull in modules dynamically via require().
       '@typescript-eslint/require-await': 'off',
       '@typescript-eslint/no-require-imports': 'off',
+      // typescript-eslint >=8.5x also flags `x as any` when the receiver already
+      // accepts x ("contextuallyUnnecessary"). In tests those casts are the
+      // deliberate mock idiom above, so the rule is noise here.
+      '@typescript-eslint/no-unnecessary-type-assertion': 'off',
     },
   },
 );

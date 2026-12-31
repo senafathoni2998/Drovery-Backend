@@ -141,7 +141,7 @@ export class WorkflowsService {
 
     // Constant-time signature check (mismatched lengths throw → treat as bad sig)
     const expected = this.signQr(deliveryId, timestamp);
-    let signatureOk = false;
+    let signatureOk: boolean;
     try {
       signatureOk = crypto.timingSafeEqual(
         Buffer.from(sig),
