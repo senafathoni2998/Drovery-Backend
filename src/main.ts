@@ -8,14 +8,13 @@ import { sentryEnabled } from './common/monitoring/sentry';
 // endpoint is set (and Sentry is off). MUST stay above the AppModule import.
 import { tracingEnabled, shutdownTracing } from './common/monitoring/tracing';
 
-import { ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { WsAdapter } from '@nestjs/platform-ws';
 import { Logger } from 'nestjs-pino';
 import { AppModule } from './app.module';
-import { i18nValidationExceptionFactory } from './common/validation/validation-exception.factory';
+import { createValidationPipe } from './common/validation/validation-pipe';
 import { TransformInterceptor } from './common/interceptors/transform.interceptor';
 import { setupSwagger } from './common/swagger';
 import { trustProxies } from './config/trust-proxy';
@@ -59,15 +58,7 @@ async function bootstrap() {
 
   // Global pipes. The exceptionFactory turns each validation failure into a stable catalog
   // key (validation.<constraint>) + params; AllExceptionsFilter translates it per request.
-  app.useGlobalPipes(
-    new ValidationPipe({
-      whitelist: true,
-      forbidNonWhitelisted: true,
-      transform: true,
-      transformOptions: { enableImplicitConversion: true },
-      exceptionFactory: i18nValidationExceptionFactory,
-    }),
-  );
+  app.useGlobalPipes(createValidationPipe());
 
   // AllExceptionsFilter is registered as an APP_FILTER in AppModule (DI — it injects
   // I18nService). Do NOT also register it here, or it would run twice.
