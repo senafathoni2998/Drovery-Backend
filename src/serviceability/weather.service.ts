@@ -5,11 +5,7 @@ import { CacheService } from '../cache/cache.service';
 import { MAX_WIND_KPH } from './serviceability.constants';
 
 export type WeatherCondition =
-  | 'clear'
-  | 'cloudy'
-  | 'rain'
-  | 'storm'
-  | 'unknown';
+  'clear' | 'cloudy' | 'rain' | 'storm' | 'unknown';
 
 export interface WeatherConditions {
   windKph: number;

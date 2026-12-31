@@ -2,6 +2,7 @@ import { Logger, Module } from '@nestjs/common';
 import { APP_FILTER, APP_GUARD } from '@nestjs/core';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { BullModule } from '@nestjs/bullmq';
+import type { RedisOptions as BullRedisOptions } from 'bullmq';
 import { ThrottlerModule } from '@nestjs/throttler';
 import { ThrottlerStorageRedisService } from '@nest-lab/throttler-storage-redis';
 import { LoadTestThrottlerGuard } from './common/guards/loadtest-throttle.guard';
@@ -130,10 +131,12 @@ import { SavedAddressesModule } from './saved-addresses/saved-addresses.module';
     BullModule.forRootAsync({
       inject: [ConfigService],
       useFactory: (config: ConfigService) => ({
+        // Cast: ioredis 6 types `retryStrategy` as possibly null, bullmq 6's own
+        // RedisOptions does not. buildRedisOptions never sets retryStrategy.
         connection: {
           ...buildRedisOptions(config, 'queue'),
           maxRetriesPerRequest: null,
-        },
+        } as BullRedisOptions,
       }),
     }),
 

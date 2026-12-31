@@ -245,7 +245,7 @@ export class TelemetryService {
     positionValid: boolean,
   ): Promise<IngestResult> {
     const status = EXCEPTION_PHASE_TO_STATUS[phase];
-    let applied = false;
+    let applied: boolean;
     if (phase === 'FAILED') {
       applied = await this.deliveriesService.failExceptional(
         deliveryId,

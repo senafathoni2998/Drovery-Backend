@@ -496,7 +496,7 @@ export class AdminService {
           // even though today's allowed fields pass through unchanged means Task 6
           // and any later create route copy the invariant that survives a create
           // gaining its own normalization, not the one that happens to work today.
-          args: pickAllowed(AdminAuditAction.DRONE_CREATE, drone as never),
+          args: pickAllowed(AdminAuditAction.DRONE_CREATE, drone),
         });
         return drone;
       });
@@ -533,11 +533,7 @@ export class AdminService {
             : {}),
         },
       });
-      const diff = diffAllowed(
-        AdminAuditAction.DRONE_UPDATE,
-        before as never,
-        updated as never,
-      );
+      const diff = diffAllowed(AdminAuditAction.DRONE_UPDATE, before, updated);
       await this.audit.recordWithinTx(tx, {
         actorUserId: actor.userId,
         actorRole: actor.role,
@@ -579,10 +575,7 @@ export class AdminService {
           action: AdminAuditAction.DRONE_COMMAND_ISSUE,
           targetType: AdminAuditTargetType.DELIVERY,
           targetId: deliveryId,
-          args: pickAllowed(
-            AdminAuditAction.DRONE_COMMAND_ISSUE,
-            command as never,
-          ),
+          args: pickAllowed(AdminAuditAction.DRONE_COMMAND_ISSUE, command),
         }),
     );
   }
@@ -617,7 +610,7 @@ export class AdminService {
           action: AdminAuditAction.PROMO_CREATE,
           targetType: AdminAuditTargetType.PROMO,
           targetId: promo.id,
-          args: pickAllowed(AdminAuditAction.PROMO_CREATE, promo as never),
+          args: pickAllowed(AdminAuditAction.PROMO_CREATE, promo),
         });
         return promo;
       });
@@ -691,11 +684,7 @@ export class AdminService {
       // Re-read INSIDE the transaction so the `after` diff sees the committed values,
       // not a stale pre-update snapshot.
       const after = await tx.promoCode.findUnique({ where: { id } });
-      const diff = diffAllowed(
-        AdminAuditAction.PROMO_UPDATE,
-        before as never,
-        after as never,
-      );
+      const diff = diffAllowed(AdminAuditAction.PROMO_UPDATE, before, after);
       await this.audit.recordWithinTx(tx, {
         actorUserId: actor.userId,
         actorRole: actor.role,
@@ -794,10 +783,7 @@ export class AdminService {
         targetType: AdminAuditTargetType.AIRSPACE_ZONE,
         targetId: created.id,
         // From the CREATED ROW, not the DTO — same invariant as createDrone/createPromo.
-        args: pickAllowed(
-          AdminAuditAction.AIRSPACE_ZONE_CREATE,
-          created as never,
-        ),
+        args: pickAllowed(AdminAuditAction.AIRSPACE_ZONE_CREATE, created),
       });
       return created;
     });
@@ -860,8 +846,8 @@ export class AdminService {
       const updated = await tx.airspaceZone.update({ where: { id }, data });
       const diff = diffAllowed(
         AdminAuditAction.AIRSPACE_ZONE_UPDATE,
-        before as never,
-        updated as never,
+        before,
+        updated,
       );
       await this.audit.recordWithinTx(tx, {
         actorUserId: actor.userId,
