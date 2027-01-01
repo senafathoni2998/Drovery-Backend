@@ -22,6 +22,8 @@ const BCRYPT_SALT_ROUNDS = 12;
 const RESET_TOKEN_TTL_MS = 60 * 60 * 1000; // 1 hour
 const VERIFY_TOKEN_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 const REFRESH_TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days (matches JWT)
+// How long a refresh token is still answered after it was exchanged, see refreshTokens().
+const REFRESH_REPEAT_MS = 60 * 1000;
 
 @Injectable()
 export class AuthService {
@@ -157,36 +159,19 @@ export class AuthService {
   }
 
   /**
-   * Rotates refresh tokens: validates the presented token against the store
-   * (must exist, be owned by the user, and not be revoked/expired), revokes it,
-   * and issues a fresh pair. A stolen-but-already-rotated token is rejected.
+   * Exchanges a refresh token for a new pair. Each one is good for exactly one successor.
+   *
+   * Asking again within a minute gets that same successor. Honest clients do ask again: the
+   * first answer can get lost on a bad connection, and two browser tabs share one token.
    */
   async refreshTokens(userId: string, refreshToken: string) {
+    const tokenHash = this.hashToken(refreshToken);
     const record = await this.prisma.refreshToken.findUnique({
-      where: { tokenHash: this.hashToken(refreshToken) },
+      where: { tokenHash },
     });
-
-    // REUSE DETECTION. A token that exists, belongs to this user, and is already
-    // revoked is being REPLAYED — rotation means each one is valid exactly once.
-    // Either the legitimate holder is replaying a rotated token, or an attacker is
-    // using a stolen one; from here the two are indistinguishable, so the safe move
-    // is to end the whole family and force a fresh login. Scoped to `revokedAt`
-    // being set on a token genuinely owned by `userId`, so a stranger presenting a
-    // guessed hash cannot use this to log someone else out.
-    if (record && record.revokedAt && record.userId === userId) {
-      const { count } = await this.prisma.refreshToken.updateMany({
-        where: { userId, revokedAt: null },
-        data: { revokedAt: new Date() },
-      });
-      this.logger.warn(
-        `refresh token reuse detected for user ${userId}; revoked ${count} active token(s)`,
-      );
-      throw new AppUnauthorizedException('error.auth.refresh_invalid');
-    }
 
     if (
       !record ||
-      record.revokedAt ||
       record.userId !== userId ||
       record.expiresAt.getTime() < Date.now()
     ) {
@@ -198,8 +183,52 @@ export class AuthService {
       throw new AppUnauthorizedException('error.auth.user_gone');
     }
 
-    // Swap the used token for a fresh pair in one transaction.
-    return this.rotateTokens(user.id, user.email, record.id);
+    const rotated = record.revokedAt
+      ? null
+      : await this.rotateTokens(user.id, user.email, record.id);
+    return rotated ?? this.repeatRotation(user.id, user.email, tokenHash);
+  }
+
+  /**
+   * For a token that has been exchanged already, be it only just now by another request.
+   */
+  private async repeatRotation(
+    userId: string,
+    email: string,
+    tokenHash: string,
+  ) {
+    const record = await this.prisma.refreshToken.findUnique({
+      where: { tokenHash },
+    });
+
+    // REUSE DETECTION. This late it is no longer taken for a lost answer: somebody else may
+    // have the token too. Whether this is its owner or a thief cannot be told from here, so
+    // the safe move is to end every session and force a fresh login.
+    //
+    // DELETE, not revoke, for the same reason as logout(): the other devices still hold
+    // their tokens, and sending one must not end the session the user creates next.
+    if (
+      record?.revokedAt &&
+      Date.now() - record.revokedAt.getTime() > REFRESH_REPEAT_MS
+    ) {
+      await this.prisma.refreshToken.deleteMany({ where: { userId } });
+      this.logger.warn(
+        `refresh token reuse detected for user ${userId}; ended every session`,
+      );
+      throw new AppUnauthorizedException('error.auth.refresh_invalid');
+    }
+
+    const successor =
+      record?.replacedById &&
+      (await this.prisma.refreshToken.findUnique({
+        where: { id: record.replacedById },
+      }));
+    // Signed out or exchanged itself in the meantime: there is nothing left to hand out.
+    if (!successor || successor.revokedAt) {
+      throw new AppUnauthorizedException('error.auth.refresh_invalid');
+    }
+
+    return this.signTokens(userId, email, successor);
   }
 
   /**
@@ -368,52 +397,52 @@ export class AuthService {
   }
 
   /**
-   * Rotates: signs a fresh pair and swaps it for `oldTokenId` ATOMICALLY.
+   * Rotates: signs a fresh pair and swaps it for `oldTokenId` ATOMICALLY. Null when another
+   * request was first: the condition on `revokedAt` lets one through, however many come at once.
    *
    * The revoke and the replacement insert have to co-commit. Done as two separate
    * writes, a failure between them leaves the caller holding a token that is revoked
-   * with no successor — and with reuse detection in place, their next retry would
-   * then look like a replay and log out every one of their devices.
+   * with no successor, and nothing to get back in with.
    */
   private async rotateTokens(
     userId: string,
     email: string,
     oldTokenId: string,
-  ): Promise<{ accessToken: string; refreshToken: string }> {
-    const signed = await this.signTokens(userId, email);
+  ): Promise<{ accessToken: string; refreshToken: string } | null> {
+    const { tokens, row } = await this.newTokens(userId, email);
 
-    await this.prisma.$transaction([
-      this.prisma.refreshToken.update({
-        where: { id: oldTokenId },
-        data: { revokedAt: new Date() },
-      }),
-      this.prisma.refreshToken.create({
-        data: {
-          userId,
-          tokenHash: this.hashToken(signed.refreshToken),
-          expiresAt: new Date(Date.now() + REFRESH_TOKEN_TTL_MS),
-        },
-      }),
-    ]);
+    return this.prisma.$transaction(async (tx) => {
+      const { count } = await tx.refreshToken.updateMany({
+        where: { id: oldTokenId, revokedAt: null },
+        data: { revokedAt: new Date(), replacedById: row.id },
+      });
+      if (count === 0) return null;
 
-    return signed;
+      await tx.refreshToken.create({ data: row });
+      return tokens;
+    });
   }
 
-  /** Signs a pair WITHOUT persisting — callers decide how the row is written. */
+  /**
+   * Signs the pair that belongs to a refresh token's row. Signing the same row again gives the
+   * same refresh token, which is how it can be repeated without ever being stored.
+   */
   private async signTokens(
     userId: string,
     email: string,
+    row: { id: string; createdAt: Date },
   ): Promise<{ accessToken: string; refreshToken: string }> {
     // jti makes every token unique, so two tokens issued in the same second
     // (e.g. login then an immediate refresh) don't collide on the stored hash.
     const payload = { sub: userId, email, jti: crypto.randomUUID() };
+    const issuedAt = Math.floor(row.createdAt.getTime() / 1000);
 
     const [accessToken, refreshToken] = await Promise.all([
       this.jwt.signAsync(payload, {
         secret: this.config.get<string>('jwt.secret'),
         expiresIn: this.config.get<string>('jwt.expiresIn') as string,
       } as any),
-      this.jwt.signAsync(payload, {
+      this.jwt.signAsync({ ...payload, jti: row.id, iat: issuedAt }, {
         secret: this.config.get<string>('jwt.refreshSecret'),
         expiresIn: this.config.get<string>('jwt.refreshExpiresIn') as string,
       } as any),
@@ -422,22 +451,34 @@ export class AuthService {
     return { accessToken, refreshToken };
   }
 
+  /** A fresh pair and the (hashed) row for it, NOT persisted — callers decide how it is written. */
+  private async newTokens(userId: string, email: string) {
+    const id = crypto.randomUUID();
+    const createdAt = new Date();
+    const tokens = await this.signTokens(userId, email, { id, createdAt });
+
+    return {
+      tokens,
+      row: {
+        id,
+        userId,
+        tokenHash: this.hashToken(tokens.refreshToken),
+        createdAt,
+        expiresAt: new Date(createdAt.getTime() + REFRESH_TOKEN_TTL_MS),
+      },
+    };
+  }
+
   /** Signs a pair and persists the refresh token. For fresh logins (no predecessor). */
   private async generateTokens(
     userId: string,
     email: string,
   ): Promise<{ accessToken: string; refreshToken: string }> {
-    const { accessToken, refreshToken } = await this.signTokens(userId, email);
+    const { tokens, row } = await this.newTokens(userId, email);
 
     // Persist the refresh token (hashed) so it can be rotated/revoked.
-    await this.prisma.refreshToken.create({
-      data: {
-        userId,
-        tokenHash: this.hashToken(refreshToken),
-        expiresAt: new Date(Date.now() + REFRESH_TOKEN_TTL_MS),
-      },
-    });
+    await this.prisma.refreshToken.create({ data: row });
 
-    return { accessToken, refreshToken };
+    return tokens;
   }
 }

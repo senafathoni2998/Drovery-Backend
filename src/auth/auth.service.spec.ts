@@ -7,6 +7,7 @@ import {
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import * as bcrypt from 'bcrypt';
+import { randomUUID } from 'crypto';
 
 import { AuthService } from './auth.service';
 import { MailService } from '../mail/mail.service';
@@ -200,99 +201,180 @@ describe('AuthService', () => {
   });
 
   describe('refreshTokens', () => {
-    const validRecord = {
-      id: 'rt-1',
-      userId: 'user-1',
-      revokedAt: null,
-      expiresAt: new Date(Date.now() + 60_000),
+    const user = { id: 'user-1', email: 'john@test.com', name: 'John' };
+    type Row = {
+      id: string;
+      userId: string;
+      tokenHash: string;
+      createdAt: Date;
+      expiresAt: Date;
+      revokedAt: Date | null;
+      replacedById: string | null;
     };
+    // The refresh_tokens table, in memory and with real signed tokens, so that these tests
+    // follow what becomes of a session instead of checking which query ran.
+    let rows: Row[];
 
-    it('rotates: validates the stored token, revokes it, and issues a new pair', async () => {
-      prisma.refreshToken.findUnique.mockResolvedValue(validRecord);
-      prisma.user.findUnique.mockResolvedValue({
-        id: 'user-1',
-        email: 'john@test.com',
+    const login = async () =>
+      (await service.login({ email: user.email, password: 'pass123' }))
+        .refreshToken;
+    const refresh = (token: string, userId = user.id) =>
+      service.refreshTokens(userId, token);
+    const active = () => rows.filter((row) => !row.revokedAt);
+    const later = (ms: number) => jest.setSystemTime(Date.now() + ms);
+
+    beforeEach(() => {
+      jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] });
+      const jwt = new JwtService({});
+      jwtService.signAsync.mockImplementation((payload: object, options) =>
+        jwt.signAsync(payload, options),
+      );
+      (mockedBcrypt.compare as jest.Mock).mockResolvedValue(true);
+      prisma.user.findUnique.mockImplementation(({ where }) =>
+        Promise.resolve({ ...user, ...where }),
+      );
+
+      rows = [];
+      const matching = (where: Partial<Row>) =>
+        rows.filter((row) =>
+          Object.entries(where).every(
+            ([key, value]) => row[key as keyof Row] === value,
+          ),
+        );
+      const table = prisma.refreshToken;
+      table.findUnique.mockImplementation(({ where }) => {
+        const [row] = matching(where);
+        return Promise.resolve(row ? { ...row } : null);
       });
-
-      const result = await service.refreshTokens('user-1', 'raw-refresh');
-
-      expect(result.accessToken).toBe('mock-token');
-      expect(result.refreshToken).toBe('mock-token');
-      // old token revoked (rotation), new token persisted
-      expect(prisma.refreshToken.update).toHaveBeenCalledWith({
-        where: { id: 'rt-1' },
-        data: { revokedAt: expect.any(Date) },
+      table.create.mockImplementation(({ data }) => {
+        rows.push({
+          id: randomUUID(),
+          createdAt: new Date(),
+          revokedAt: null,
+          replacedById: null,
+          ...data,
+        });
+        return Promise.resolve(data);
       });
-      expect(prisma.refreshToken.create).toHaveBeenCalled();
+      table.updateMany.mockImplementation(({ where, data }) => {
+        const found = matching(where);
+        found.forEach((row) => Object.assign(row, data));
+        return Promise.resolve({ count: found.length });
+      });
+      table.deleteMany.mockImplementation(({ where }) => {
+        const found = matching(where);
+        rows = rows.filter((row) => !found.includes(row));
+        return Promise.resolve({ count: found.length });
+      });
     });
 
-    it('rejects an unknown / revoked / expired / mismatched token', async () => {
-      prisma.refreshToken.findUnique.mockResolvedValue(null);
-      await expect(service.refreshTokens('user-1', 'bad')).rejects.toThrow(
-        UnauthorizedException,
-      );
+    afterEach(() => jest.useRealTimers());
 
-      prisma.refreshToken.findUnique.mockResolvedValue({
-        ...validRecord,
-        revokedAt: new Date(),
-      });
-      await expect(service.refreshTokens('user-1', 'revoked')).rejects.toThrow(
-        UnauthorizedException,
-      );
+    it('exchanges a token for a new one, and that one for the next', async () => {
+      const first = await login();
+      const second = (await refresh(first)).refreshToken;
+      const third = (await refresh(second)).refreshToken;
 
-      prisma.refreshToken.findUnique.mockResolvedValue({
-        ...validRecord,
-        userId: 'someone-else',
-      });
-      await expect(service.refreshTokens('user-1', 'stolen')).rejects.toThrow(
-        UnauthorizedException,
-      );
+      expect(new Set([first, second, third]).size).toBe(3);
+      expect(active()).toHaveLength(1);
     });
 
-    it('treats replay of an already-rotated token as a breach and kills the family', async () => {
-      // Rotation makes each refresh token single-use, so presenting a revoked one
-      // means it was captured. Legitimate holder or attacker is indistinguishable
-      // from here — end every session and force a fresh login.
-      prisma.refreshToken.findUnique.mockResolvedValue({
-        ...validRecord,
-        revokedAt: new Date(),
-      });
-      prisma.refreshToken.updateMany.mockResolvedValue({ count: 3 });
+    it('gives everyone who asks at the same moment the same new token', async () => {
+      const token = await login();
 
-      await expect(service.refreshTokens('user-1', 'replayed')).rejects.toThrow(
-        UnauthorizedException,
+      const answers = await Promise.all(
+        Array.from({ length: 5 }, () => refresh(token)),
       );
 
-      expect(prisma.refreshToken.updateMany).toHaveBeenCalledWith({
-        where: { userId: 'user-1', revokedAt: null },
-        data: { revokedAt: expect.any(Date) },
-      });
-      // No new pair is minted for a replay.
-      expect(prisma.refreshToken.create).not.toHaveBeenCalled();
+      const [next, ...others] = new Set(answers.map((a) => a.refreshToken));
+      expect(others).toEqual([]);
+      expect(active()).toHaveLength(1);
+      await expect(refresh(next)).resolves.toBeDefined();
     });
 
-    it('does NOT let a stranger use a revoked-token replay to log someone else out', async () => {
-      // The record is revoked but belongs to another user, so the family-kill must
-      // not fire — otherwise presenting any captured hash would be a logout oracle.
-      prisma.refreshToken.findUnique.mockResolvedValue({
-        ...validRecord,
-        userId: 'someone-else',
-        revokedAt: new Date(),
-      });
+    it('gives it again within a minute, to a client that never got the first answer', async () => {
+      const token = await login();
+      const lost = await refresh(token);
+      later(59_000);
 
-      await expect(service.refreshTokens('user-1', 'stolen')).rejects.toThrow(
-        UnauthorizedException,
-      );
-      expect(prisma.refreshToken.updateMany).not.toHaveBeenCalled();
+      const again = await refresh(token);
+
+      expect(again.refreshToken).toBe(lost.refreshToken);
+      expect(again.accessToken).not.toBe(lost.accessToken);
+      expect(active()).toHaveLength(1);
+    });
+
+    it('ends every session when a token comes back after that minute', async () => {
+      await login(); // another device
+      const token = await login();
+      await refresh(token);
+      later(61_000);
+
+      await expect(refresh(token)).rejects.toThrow(UnauthorizedException);
+
+      expect(active()).toEqual([]);
+    });
+
+    it('leaves the sign-in after that alone, whatever the old devices still send', async () => {
+      const tablet = await login();
+      const phone = await login();
+      await refresh(phone);
+      later(61_000);
+      await expect(refresh(phone)).rejects.toThrow(UnauthorizedException);
+
+      const signedInAgain = await login();
+      await expect(refresh(tablet)).rejects.toThrow(UnauthorizedException);
+      await expect(refresh(phone)).rejects.toThrow(UnauthorizedException);
+
+      await expect(refresh(signedInAgain)).resolves.toBeDefined();
+    });
+
+    it('does not bring back a session that was signed out', async () => {
+      const otherDevice = await login();
+      const token = await login();
+      await service.logout((await refresh(token)).refreshToken);
+
+      await expect(refresh(token)).rejects.toThrow(UnauthorizedException);
+
+      expect(active()).toHaveLength(1);
+      await expect(refresh(otherDevice)).resolves.toBeDefined();
+    });
+
+    it('does not hand out a token that has been exchanged itself', async () => {
+      const token = await login();
+      const second = (await refresh(token)).refreshToken;
+      const third = (await refresh(second)).refreshToken;
+
+      await expect(refresh(token)).rejects.toThrow(UnauthorizedException);
+
+      await expect(refresh(third)).resolves.toBeDefined();
+    });
+
+    it('does NOT let a stranger use a token, or an old one to log its owner out', async () => {
+      const asStranger = (token: string) => refresh(token, 'user-2');
+      const token = await login();
+      await expect(asStranger(token)).rejects.toThrow(UnauthorizedException);
+
+      await expect(refresh(token)).resolves.toBeDefined();
+      later(61_000);
+      await expect(asStranger(token)).rejects.toThrow(UnauthorizedException);
+
+      expect(active()).toHaveLength(1);
+    });
+
+    it('refuses an unknown token and an expired one', async () => {
+      await expect(refresh('unknown')).rejects.toThrow(UnauthorizedException);
+
+      const token = await login();
+      later(8 * 24 * 60 * 60_000);
+      await expect(refresh(token)).rejects.toThrow(UnauthorizedException);
     });
 
     it('throws if the user no longer exists', async () => {
-      prisma.refreshToken.findUnique.mockResolvedValue(validRecord);
+      const token = await login();
       prisma.user.findUnique.mockResolvedValue(null);
 
-      await expect(
-        service.refreshTokens('user-1', 'raw-refresh'),
-      ).rejects.toThrow(UnauthorizedException);
+      await expect(refresh(token)).rejects.toThrow(UnauthorizedException);
     });
   });
 
@@ -320,7 +402,7 @@ describe('AuthService', () => {
       await expect(
         service.refreshTokens('user-1', 'logged-out'),
       ).rejects.toThrow(UnauthorizedException);
-      expect(prisma.refreshToken.updateMany).not.toHaveBeenCalled();
+      expect(prisma.refreshToken.deleteMany).not.toHaveBeenCalled();
     });
   });
 
@@ -336,6 +418,7 @@ describe('AuthService', () => {
         id: 'user-1',
         email: 'john@test.com',
       });
+      prisma.refreshToken.updateMany.mockResolvedValue({ count: 1 });
 
       await service.refreshTokens('user-1', 'raw-refresh');
 

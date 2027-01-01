@@ -145,9 +145,13 @@ model RefreshToken {
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  tokenHash String    @unique
+  tokenHash String   @unique
   expiresAt DateTime
-  revokedAt DateTime?
+
+  /// Set when the token is exchanged for a new one, and only then: ending a session deletes
+  /// the row. `replacedById` is the new token's row, which may be gone by now.
+  revokedAt    DateTime?
+  replacedById String?
 
   createdAt DateTime @default(now())
 
