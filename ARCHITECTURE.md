@@ -113,7 +113,7 @@ Introduce Redis as a first-class cache, not just a queue:
 ## 7. Auth at scale
 
 - Access tokens are stateless JWT (good — no per-request DB hit). Access tokens short (15m), with a unique `jti`.
-- ✅ **Refresh-token store + rotation + revocation** done (`RefreshToken` table; hashed; rotated on every refresh; `POST /auth/logout` revokes). A stolen-but-rotated/expired token is rejected. *(Next: prune expired/revoked rows on a schedule; optionally move the store to Redis.)*
+- ✅ **Refresh-token store + rotation + revocation** done (`RefreshToken` table; hashed; rotated on every refresh; `POST /auth/logout` revokes). A token is exchanged for exactly one successor, also when many requests come at once; for 60 s it is answered with that same successor, later its reuse ends every session. *(Next: prune expired/revoked rows on a schedule; optionally move the store to Redis.)*
 - Consider moving auth to a managed IdP (Cognito/Auth0/Clerk) if you don't want to own this.
 
 ## 8. Push notifications at scale

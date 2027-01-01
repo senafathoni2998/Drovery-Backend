@@ -328,6 +328,8 @@ placeholder secrets, so bodies logged there are acceptable.
   (network drop after commit) still holds the old token; retrying now trips reuse detection
   and logs them out everywhere. Real but narrow, and the standard mitigation
   (`replacedById` + a few seconds' grace) needs the same migration as above.
+  **Done 2027-01-02** (`replacedById`, 60 s, the same new token again). It was less narrow than
+  it looks: two admin tabs opened together after 15 idle minutes logged each other out.
 - **`LOG_LEVEL` is undocumented.** Not in `.env.example` or any deploy manifest. Worth adding
   with a note, independent of this phase.
 - Not committed. Same working-tree state as Phase 1.

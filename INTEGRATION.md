@@ -47,9 +47,10 @@ End-to-end flow (mobile side in `contexts/AuthContext.tsx` + `services/api/apiCl
 2. Mobile persists **both tokens in `expo-secure-store`** (keys `drovery_access_token` / `drovery_refresh_token`), then calls `GET /users/me` to hydrate the full profile into `AuthContext`.
 3. Every authed request injects `Authorization: Bearer <accessToken>` (unless `skipAuth`).
 4. On a **401**, `apiClient` single-flights `POST /auth/refresh` with the stored refresh token, saves the new pair, and **retries the original request once**.
-5. If refresh fails → `clearTokens()` + `onLogout()` → app returns to the login screen.
+5. Only a **401** from `POST /auth/refresh` ends the session → `clearTokens()` + `onLogout()` → app returns to the login screen. No signal, a timeout, 429 or 5xx say nothing about the session: the request fails, the tokens stay, and the next request tries again.
+6. When the app starts and cannot reach the server, it shows "Couldn't reach Drovery" and keeps trying, instead of the login screen.
 
-> **Logout is local-only.** There is no backend revocation endpoint and refresh tokens are stateless, so an issued refresh token stays valid until its natural 7-day expiry. (See "Recommended next steps".)
+> **A refresh token is exchanged for exactly one new token.** Sending it again within 60 seconds returns that same new token, so a lost answer or a second browser tab does not end the session. After that it counts as theft and ends every session of the user. Logout deletes the token on the server.
 
 ---
 
