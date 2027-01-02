@@ -4,7 +4,7 @@ import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcrypt';
 import * as crypto from 'crypto';
 
-import { Prisma } from '@prisma/client';
+import { Prisma, type RefreshToken } from '@prisma/client';
 
 import {
   AppBadRequestException,
@@ -165,9 +165,8 @@ export class AuthService {
    * first answer can get lost on a bad connection, and two browser tabs share one token.
    */
   async refreshTokens(userId: string, refreshToken: string) {
-    const tokenHash = this.hashToken(refreshToken);
     const record = await this.prisma.refreshToken.findUnique({
-      where: { tokenHash },
+      where: { tokenHash: this.hashToken(refreshToken) },
     });
 
     if (
@@ -186,7 +185,7 @@ export class AuthService {
     const rotated = record.revokedAt
       ? null
       : await this.rotateTokens(user.id, user.email, record.id);
-    return rotated ?? this.repeatRotation(user.id, user.email, tokenHash);
+    return rotated ?? this.repeatRotation(user.id, user.email, refreshToken);
   }
 
   /**
@@ -195,10 +194,10 @@ export class AuthService {
   private async repeatRotation(
     userId: string,
     email: string,
-    tokenHash: string,
+    refreshToken: string,
   ) {
     const record = await this.prisma.refreshToken.findUnique({
-      where: { tokenHash },
+      where: { tokenHash: this.hashToken(refreshToken) },
     });
 
     // REUSE DETECTION. This late it is no longer taken for a lost answer: somebody else may
@@ -223,8 +222,17 @@ export class AuthService {
       (await this.prisma.refreshToken.findUnique({
         where: { id: record.replacedById },
       }));
-    // Signed out or exchanged itself in the meantime: there is nothing left to hand out.
-    if (!successor || successor.revokedAt) {
+    // Signed out in the meantime: there is nothing left to hand out.
+    if (!successor) {
+      throw new AppUnauthorizedException('error.auth.refresh_invalid');
+    }
+    // Used already, so more than one party has this session. It ends for all of them, or a
+    // thief who exchanges twice in a row would stay signed in when the owner is refused here.
+    if (successor.revokedAt) {
+      await this.logout(refreshToken);
+      this.logger.warn(
+        `refresh token reuse detected for user ${userId}; ended that session`,
+      );
       throw new AppUnauthorizedException('error.auth.refresh_invalid');
     }
 
@@ -232,9 +240,10 @@ export class AuthService {
   }
 
   /**
-   * Ends the presented session (real, server-side logout).
+   * Ends the presented session (real, server-side logout). When the token was exchanged already
+   * its successors go too, or whoever exchanged it would stay signed in.
    *
-   * DELETES the row rather than stamping `revokedAt`. That keeps `revokedAt` meaning
+   * DELETES the rows rather than stamping `revokedAt`. That keeps `revokedAt` meaning
    * exactly one thing — "superseded by rotation" — which is what makes the reuse
    * detection in refreshTokens() safe: a surviving revoked row can now ONLY be a
    * replayed rotation, never the harmless residue of a logout. Deleting is also no
@@ -242,9 +251,25 @@ export class AuthService {
    * outside this service ever reads refresh_tokens.
    */
   async logout(refreshToken: string): Promise<{ success: true }> {
-    await this.prisma.refreshToken.deleteMany({
-      where: { tokenHash: this.hashToken(refreshToken) },
-    });
+    let next: Prisma.RefreshTokenWhereUniqueInput | null = {
+      tokenHash: this.hashToken(refreshToken),
+    };
+    while (next) {
+      // One statement deletes the row and tells its successor, so an exchange that is going
+      // on at the same time cannot slip through in between.
+      const deleted: RefreshToken | null = await this.prisma.refreshToken
+        .delete({ where: next })
+        .catch((e) => {
+          if (
+            e instanceof Prisma.PrismaClientKnownRequestError &&
+            e.code === 'P2025'
+          ) {
+            return null; // no such token: signed out before
+          }
+          throw e;
+        });
+      next = deleted?.replacedById ? { id: deleted.replacedById } : null;
+    }
     return { success: true };
   }
 
