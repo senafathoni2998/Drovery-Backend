@@ -136,6 +136,8 @@ export const en: Record<string, string> = {
   // Cross-cutting authz / user.
   'error.authz.forbidden': 'Insufficient permissions',
   'error.authz.access_denied': 'Access denied',
+  'error.rate_limited':
+    'Too many requests. Please try again in {seconds} seconds.',
   'error.user.not_found': 'User not found',
 
   // Delivery.

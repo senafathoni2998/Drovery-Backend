@@ -56,6 +56,7 @@ export const EMAIL_KEYS = [
 export const ERROR_KEYS = [
   'error.authz.forbidden',
   'error.authz.access_denied',
+  'error.rate_limited',
   'error.user.not_found',
   'error.delivery.not_found',
   'error.delivery.not_found_by_tracking_id',

@@ -207,7 +207,12 @@ describe('AuthService', () => {
   });
 
   describe('refreshTokens', () => {
-    const user = { id: 'user-1', email: 'john@test.com', name: 'John' };
+    const user = {
+      id: 'user-1',
+      email: 'john@test.com',
+      name: 'John',
+      sessionVersion: 0,
+    };
     type Row = {
       id: string;
       userId: string;
@@ -228,6 +233,7 @@ describe('AuthService', () => {
       service.refreshTokens(userId, token);
     const active = () => rows.filter((row) => !row.revokedAt);
     const later = (ms: number) => jest.setSystemTime(Date.now() + ms);
+    const resetPassword = () => service.resetPassword('reset', 'newpass123');
 
     beforeEach(() => {
       jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] });
@@ -238,6 +244,17 @@ describe('AuthService', () => {
       (mockedBcrypt.compare as jest.Mock).mockResolvedValue(true);
       prisma.user.findUnique.mockImplementation(({ where }) =>
         Promise.resolve({ ...user, ...where }),
+      );
+      prisma.user.update.mockImplementation(({ data }) => {
+        user.sessionVersion += data.sessionVersion?.increment ?? 0;
+        return Promise.resolve({ ...user });
+      });
+      prisma.passwordResetToken.findUnique.mockImplementation(() =>
+        Promise.resolve({
+          userId: user.id,
+          usedAt: null,
+          expiresAt: new Date(Date.now() + 60_000),
+        }),
       );
 
       rows = [];
@@ -324,6 +341,68 @@ describe('AuthService', () => {
       await expect(refresh(token)).rejects.toThrow(UnauthorizedException);
 
       expect(active()).toEqual([]);
+    });
+
+    describe('while every session is being ended', () => {
+      // A row that another request is still writing is not there yet to be deleted.
+      const writeSlowly = () => {
+        const create = prisma.refreshToken.create.getMockImplementation()!;
+        let finish = () => {};
+        const started = new Promise<void>((resolve) => {
+          prisma.refreshToken.create.mockImplementationOnce((args) => {
+            resolve();
+            return new Promise((done) => {
+              finish = () => done(create(args));
+            });
+          });
+        });
+        return { started, finish: () => finish() };
+      };
+
+      it.each([
+        ['an exchange', (token: string) => refresh(token)],
+        [
+          'a sign-in with the old password',
+          () => service.login({ email: user.email, password: 'pass123' }),
+        ],
+      ])('does not let %s through a password reset', async (_, ask) => {
+        const token = await login();
+        const row = writeSlowly();
+        const answer = ask(token);
+        await row.started;
+        await resetPassword();
+        row.finish();
+
+        const { refreshToken } = await answer;
+        await expect(refresh(refreshToken)).rejects.toThrow(
+          UnauthorizedException,
+        );
+      });
+
+      it('does not let an exchange through when a stolen token is noticed', async () => {
+        const tablet = await login();
+        const phone = await login();
+        await refresh(phone);
+        later(61_000);
+        const row = writeSlowly();
+        const answer = refresh(tablet);
+        await row.started;
+        await expect(refresh(phone)).rejects.toThrow(UnauthorizedException);
+        row.finish();
+
+        const { refreshToken } = await answer;
+        await expect(refresh(refreshToken)).rejects.toThrow(
+          UnauthorizedException,
+        );
+      });
+
+      it('does not touch who signs in afterwards', async () => {
+        await login();
+        await resetPassword();
+
+        const token = (await refresh(await login())).refreshToken;
+        await expect(refresh(token)).resolves.toBeDefined();
+      });
     });
 
     it('leaves the sign-in after that alone, whatever the old devices still send', async () => {
@@ -527,7 +606,14 @@ describe('AuthService', () => {
 
       expect(result).toEqual({ success: true });
       expect(mockedBcrypt.hash).toHaveBeenCalledWith('newpass123', 12);
-      expect(prisma.$transaction).toHaveBeenCalled();
+      expect(prisma.user.update).toHaveBeenCalledWith({
+        where: { id: 'user-1' },
+        data: expect.objectContaining({ passwordHash: 'new-hash' }),
+      });
+      expect(prisma.passwordResetToken.updateMany).toHaveBeenCalledWith({
+        where: { userId: 'user-1', usedAt: null },
+        data: { usedAt: expect.any(Date) },
+      });
     });
 
     it('ends every session in the same transaction', async () => {

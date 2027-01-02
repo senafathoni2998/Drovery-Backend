@@ -135,6 +135,8 @@ export const id: Record<string, string> = {
   // Otorisasi / pengguna lintas-fitur.
   'error.authz.forbidden': 'Izin tidak memadai',
   'error.authz.access_denied': 'Akses ditolak',
+  'error.rate_limited':
+    'Terlalu banyak permintaan. Coba lagi dalam {seconds} detik.',
   'error.user.not_found': 'Pengguna tidak ditemukan',
 
   // Pengiriman.

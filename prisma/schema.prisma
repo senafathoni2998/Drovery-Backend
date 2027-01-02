@@ -23,6 +23,8 @@ model User {
   bio              String?
   avatarUrl        String?
   passwordHash     String
+  /// Goes up when all sessions end, see RefreshToken.sessionVersion.
+  sessionVersion   Int       @default(0)
   emailVerified    Boolean   @default(false)
   emailVerifiedAt  DateTime?
   stripeCustomerId String?
@@ -152,6 +154,11 @@ model RefreshToken {
   /// the row. `replacedById` is the new token's row, which may be gone by now.
   revokedAt    DateTime?
   replacedById String?
+
+  /// The version the user had when this session began. All sessions end by deleting the rows,
+  /// but one that is being written at that moment is not there yet to be deleted. Its version
+  /// is out of date then, and that is why it is refused.
+  sessionVersion Int @default(0)
 
   createdAt DateTime @default(now())
 
