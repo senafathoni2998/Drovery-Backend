@@ -4,7 +4,7 @@ import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcrypt';
 import * as crypto from 'crypto';
 
-import { Prisma, type RefreshToken } from '@prisma/client';
+import { Prisma, type RefreshToken, type User } from '@prisma/client';
 
 import {
   AppBadRequestException,
@@ -24,6 +24,8 @@ const VERIFY_TOKEN_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 const REFRESH_TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days (matches JWT)
 // How long a refresh token is still answered after it was exchanged, see refreshTokens().
 const REFRESH_REPEAT_MS = 60 * 1000;
+
+type SessionUser = Pick<User, 'id' | 'email' | 'sessionVersion'>;
 
 @Injectable()
 export class AuthService {
@@ -49,7 +51,7 @@ export class AuthService {
 
     // Allocate the new user's own referral code, retrying on the (rare) unique
     // collision. Other create errors (e.g. an email race) bubble up.
-    let user: { id: string; email: string; name: string } | undefined;
+    let user: User | undefined;
     for (let attempt = 0; attempt < 5; attempt++) {
       try {
         user = await this.prisma.user.create({
@@ -116,7 +118,7 @@ export class AuthService {
       );
     }
 
-    const tokens = await this.generateTokens(user.id, user.email);
+    const tokens = await this.generateTokens(user);
 
     return {
       user: {
@@ -146,7 +148,7 @@ export class AuthService {
       throw new AppUnauthorizedException('error.auth.invalid_credentials');
     }
 
-    const tokens = await this.generateTokens(user.id, user.email);
+    const tokens = await this.generateTokens(user);
 
     return {
       user: {
@@ -181,21 +183,20 @@ export class AuthService {
     if (!user) {
       throw new AppUnauthorizedException('error.auth.user_gone');
     }
+    if (record.sessionVersion !== user.sessionVersion) {
+      throw new AppUnauthorizedException('error.auth.refresh_invalid');
+    }
 
     const rotated = record.revokedAt
       ? null
-      : await this.rotateTokens(user.id, user.email, record.id);
-    return rotated ?? this.repeatRotation(user.id, user.email, refreshToken);
+      : await this.rotateTokens(user, record.id);
+    return rotated ?? this.repeatRotation(user, refreshToken);
   }
 
   /**
    * For a token that has been exchanged already, be it only just now by another request.
    */
-  private async repeatRotation(
-    userId: string,
-    email: string,
-    refreshToken: string,
-  ) {
+  private async repeatRotation(user: SessionUser, refreshToken: string) {
     const record = await this.prisma.refreshToken.findUnique({
       where: { tokenHash: this.hashToken(refreshToken) },
     });
@@ -210,9 +211,9 @@ export class AuthService {
       record?.revokedAt &&
       Date.now() - record.revokedAt.getTime() > REFRESH_REPEAT_MS
     ) {
-      await this.prisma.refreshToken.deleteMany({ where: { userId } });
+      await this.prisma.$transaction(this.endEverySession(user.id));
       this.logger.warn(
-        `refresh token reuse detected for user ${userId}; ended every session`,
+        `refresh token reuse detected for user ${user.id}; ended every session`,
       );
       throw new AppUnauthorizedException('error.auth.refresh_invalid');
     }
@@ -231,12 +232,12 @@ export class AuthService {
     if (successor.revokedAt) {
       await this.logout(refreshToken);
       this.logger.warn(
-        `refresh token reuse detected for user ${userId}; ended that session`,
+        `refresh token reuse detected for user ${user.id}; ended that session`,
       );
       throw new AppUnauthorizedException('error.auth.refresh_invalid');
     }
 
-    return this.signTokens(userId, email, successor);
+    return this.signTokens(user, successor);
   }
 
   /**
@@ -329,30 +330,40 @@ export class AuthService {
     const now = new Date();
 
     await this.prisma.$transaction([
-      this.prisma.user.update({
-        where: { id: record.userId },
-        data: { passwordHash },
-      }),
-      this.prisma.passwordResetToken.updateMany({
-        where: { userId: record.userId, usedAt: null },
-        data: { usedAt: now },
-      }),
       // Reset the password AND end every session, atomically. Without this a
       // refresh token stolen before the reset stays valid for its full 7-day life
       // and can mint access tokens indefinitely by rotation — so the reset, the one
       // action a user takes precisely BECAUSE they think they are compromised,
       // would not actually evict the attacker.
-      //
-      // DELETE, not revoke, for the same reason as logout(): a bulk-revoked row
-      // replayed later by a device that missed the reset would otherwise look
-      // identical to a rotation replay and take out the session the user just
-      // created when they logged back in.
-      this.prisma.refreshToken.deleteMany({
-        where: { userId: record.userId },
+      ...this.endEverySession(record.userId, { passwordHash }),
+      this.prisma.passwordResetToken.updateMany({
+        where: { userId: record.userId, usedAt: null },
+        data: { usedAt: now },
       }),
     ]);
 
     return { success: true };
+  }
+
+  /**
+   * The writes that end every session of a user, to run in one transaction. `change` is what
+   * else has to happen to the user at the same time.
+   *
+   * DELETE, not revoke, for the same reason as logout(): a bulk-revoked row replayed later by a
+   * device that missed it would otherwise look identical to a rotation replay, and take out the
+   * session the user just created when they logged back in.
+   *
+   * The version is for the sign-in or the exchange that is going on right now. Its row is not
+   * there yet to be deleted, and carries the version from before.
+   */
+  private endEverySession(userId: string, change: Prisma.UserUpdateInput = {}) {
+    return [
+      this.prisma.user.update({
+        where: { id: userId },
+        data: { ...change, sessionVersion: { increment: 1 } },
+      }),
+      this.prisma.refreshToken.deleteMany({ where: { userId } }),
+    ];
   }
 
   private hashToken(token: string): string {
@@ -430,11 +441,10 @@ export class AuthService {
    * with no successor, and nothing to get back in with.
    */
   private async rotateTokens(
-    userId: string,
-    email: string,
+    user: SessionUser,
     oldTokenId: string,
   ): Promise<{ accessToken: string; refreshToken: string } | null> {
-    const { tokens, row } = await this.newTokens(userId, email);
+    const { tokens, row } = await this.newTokens(user);
 
     return this.prisma.$transaction(async (tx) => {
       const { count } = await tx.refreshToken.updateMany({
@@ -453,13 +463,16 @@ export class AuthService {
    * same refresh token, which is how it can be repeated without ever being stored.
    */
   private async signTokens(
-    userId: string,
-    email: string,
+    user: SessionUser,
     row: { id: string; createdAt: Date },
   ): Promise<{ accessToken: string; refreshToken: string }> {
     // jti makes every token unique, so two tokens issued in the same second
     // (e.g. login then an immediate refresh) don't collide on the stored hash.
-    const payload = { sub: userId, email, jti: crypto.randomUUID() };
+    const payload = {
+      sub: user.id,
+      email: user.email,
+      jti: crypto.randomUUID(),
+    };
     const issuedAt = Math.floor(row.createdAt.getTime() / 1000);
 
     const [accessToken, refreshToken] = await Promise.all([
@@ -477,16 +490,17 @@ export class AuthService {
   }
 
   /** A fresh pair and the (hashed) row for it, NOT persisted — callers decide how it is written. */
-  private async newTokens(userId: string, email: string) {
+  private async newTokens(user: SessionUser) {
     const id = crypto.randomUUID();
     const createdAt = new Date();
-    const tokens = await this.signTokens(userId, email, { id, createdAt });
+    const tokens = await this.signTokens(user, { id, createdAt });
 
     return {
       tokens,
       row: {
         id,
-        userId,
+        userId: user.id,
+        sessionVersion: user.sessionVersion,
         tokenHash: this.hashToken(tokens.refreshToken),
         createdAt,
         expiresAt: new Date(createdAt.getTime() + REFRESH_TOKEN_TTL_MS),
@@ -496,10 +510,9 @@ export class AuthService {
 
   /** Signs a pair and persists the refresh token. For fresh logins (no predecessor). */
   private async generateTokens(
-    userId: string,
-    email: string,
+    user: SessionUser,
   ): Promise<{ accessToken: string; refreshToken: string }> {
-    const { tokens, row } = await this.newTokens(userId, email);
+    const { tokens, row } = await this.newTokens(user);
 
     // Persist the refresh token (hashed) so it can be rotated/revoked.
     await this.prisma.refreshToken.create({ data: row });
