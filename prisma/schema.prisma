@@ -514,7 +514,8 @@ model ProofOfDelivery {
 
   delivery Delivery @relation(fields: [deliveryId, deliveryCreatedAt], references: [id, createdAt], onDelete: Cascade)
 
-  photoUrl      String
+  /// Null until the owner adds a photo: nobody takes one at the handoff.
+  photoUrl      String?
   recipientName String?
   lat           Float?
   lng           Float?

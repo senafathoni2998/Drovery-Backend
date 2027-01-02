@@ -24,11 +24,6 @@ describe('StorageService (mock mode)', () => {
     expect(service.isMock).toBe(true);
   });
 
-  it('returns a deterministic placeholder image when no photo is provided', async () => {
-    const url = await service.storePodImage('d-1', null);
-    expect(url).toBe('https://picsum.photos/seed/d-1/600/400');
-  });
-
   it('wraps raw base64 as a data URL', async () => {
     const url = await service.storePodImage('d-1', 'AAAA');
     expect(url).toBe('data:image/jpeg;base64,AAAA');

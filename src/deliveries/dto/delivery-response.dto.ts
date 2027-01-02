@@ -38,7 +38,8 @@ export class PaymentSummaryDto {
 export class ProofOfDeliveryDto {
   id: string;
   deliveryId: string;
-  photoUrl: string;
+  /** Null until the owner adds a photo. */
+  photoUrl: string | null;
   recipientName: string | null;
   lat: number | null;
   lng: number | null;

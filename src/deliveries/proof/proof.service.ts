@@ -19,7 +19,8 @@ export class ProofService {
   ) {}
 
   /**
-   * Auto-creates a proof when a delivery is delivered (called by the simulation).
+   * Auto-creates a proof when a delivery is delivered: where, when and to whom. Without a
+   * photo, because nobody took one; the owner can add it with submitProof().
    * Idempotent: returns the existing proof if one was already recorded.
    */
   async createAutoProof(
@@ -32,13 +33,10 @@ export class ProofService {
     });
     if (existing) return existing;
 
-    const photoUrl = await this.storage.storePodImage(deliveryId, null);
-
     const proof = await this.prisma.proofOfDelivery.create({
       data: {
         deliveryId,
         deliveryCreatedAt,
-        photoUrl,
         lat: opts.lat ?? null,
         lng: opts.lng ?? null,
         recipientName: opts.recipientName ?? null,
@@ -51,7 +49,7 @@ export class ProofService {
 
   /**
    * Owner-submitted proof (e.g. recipient confirms receipt with a photo).
-   * Upserts so a real photo can replace the auto-generated placeholder.
+   * Upserts, because the proof without a photo exists already.
    */
   async submitProof(userId: string, deliveryId: string, dto: SubmitProofDto) {
     const delivery = await this.requireOwnedDelivery(userId, deliveryId);
@@ -67,13 +65,11 @@ export class ProofService {
       });
     }
 
-    const photoUrl = await this.storage.storePodImage(
-      deliveryId,
-      dto.photoBase64 ?? null,
-    );
-
     const data = {
-      photoUrl,
+      // undefined leaves the photo that is there alone
+      photoUrl: dto.photoBase64
+        ? await this.storage.storePodImage(deliveryId, dto.photoBase64)
+        : undefined,
       recipientName: dto.recipientName ?? delivery.receiver,
       lat: dto.lat ?? null,
       lng: dto.lng ?? null,
