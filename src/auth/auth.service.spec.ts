@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
+import { Prisma } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
 import { randomUUID } from 'crypto';
 
@@ -17,6 +18,11 @@ import { createMockPrismaService } from '../test/prisma-mock';
 jest.mock('bcrypt');
 
 const mockedBcrypt = bcrypt as jest.Mocked<typeof bcrypt>;
+
+const NOT_FOUND = new Prisma.PrismaClientKnownRequestError('not found', {
+  code: 'P2025',
+  clientVersion: 'test',
+});
 
 describe('AuthService', () => {
   let service: AuthService;
@@ -266,6 +272,11 @@ describe('AuthService', () => {
         rows = rows.filter((row) => !found.includes(row));
         return Promise.resolve({ count: found.length });
       });
+      table.delete.mockImplementation(({ where }) => {
+        const [found] = matching(where);
+        rows = rows.filter((row) => row !== found);
+        return found ? Promise.resolve(found) : Promise.reject(NOT_FOUND);
+      });
     });
 
     afterEach(() => jest.useRealTimers());
@@ -340,14 +351,36 @@ describe('AuthService', () => {
       await expect(refresh(otherDevice)).resolves.toBeDefined();
     });
 
-    it('does not hand out a token that has been exchanged itself', async () => {
+    it('ends the session when the new token was used already, however soon that is', async () => {
+      // A thief could be that quick on purpose, so that the owner is refused and nothing else
+      // happens. Only this session: two tabs that renew at once can end up here as well.
+      const otherDevice = await login();
       const token = await login();
-      const second = (await refresh(token)).refreshToken;
-      const third = (await refresh(second)).refreshToken;
+      await refresh((await refresh(token)).refreshToken);
 
       await expect(refresh(token)).rejects.toThrow(UnauthorizedException);
 
-      await expect(refresh(third)).resolves.toBeDefined();
+      expect(active()).toHaveLength(1);
+      await expect(refresh(otherDevice)).resolves.toBeDefined();
+    });
+
+    it('signs out the session as it is now, also with one of its older tokens', async () => {
+      const otherDevice = await login();
+      const token = await login();
+      await refresh((await refresh(token)).refreshToken);
+
+      await service.logout(token);
+
+      expect(active()).toHaveLength(1);
+      await expect(refresh(otherDevice)).resolves.toBeDefined();
+    });
+
+    it('takes signing out twice, or with an unknown token, as done', async () => {
+      const token = await login();
+      await service.logout(token);
+
+      await expect(service.logout(token)).resolves.toEqual({ success: true });
+      await expect(service.logout('unknown')).resolves.toBeDefined();
     });
 
     it('does NOT let a stranger use a token, or an old one to log its owner out', async () => {
@@ -380,17 +413,25 @@ describe('AuthService', () => {
 
   describe('logout', () => {
     it('deletes the presented refresh token', async () => {
-      prisma.refreshToken.deleteMany.mockResolvedValue({ count: 1 });
+      prisma.refreshToken.delete.mockResolvedValue({ replacedById: null });
 
       const result = await service.logout('raw-refresh');
 
       expect(result).toEqual({ success: true });
       // DELETE, not revoke: `revokedAt` must mean "superseded by rotation" and
       // nothing else, or reuse detection cannot tell a breach from a logout.
-      expect(prisma.refreshToken.deleteMany).toHaveBeenCalledWith({
+      expect(prisma.refreshToken.delete).toHaveBeenCalledWith({
         where: { tokenHash: expect.any(String) },
       });
       expect(prisma.refreshToken.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('does not call it done when the session could not be deleted', async () => {
+      prisma.refreshToken.delete.mockRejectedValue(new Error('no database'));
+
+      await expect(service.logout('raw-refresh')).rejects.toThrow(
+        'no database',
+      );
     });
 
     it('a logged-out token replayed later does NOT kill the rest of the family', async () => {
