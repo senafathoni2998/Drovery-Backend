@@ -93,43 +93,63 @@ describe('ProofService', () => {
       expect(prisma.proofOfDelivery.upsert).not.toHaveBeenCalled();
     });
 
-    it('upserts the proof with the uploaded photo (recipient defaults to delivery.receiver)', async () => {
-      prisma.delivery.findUnique.mockResolvedValue({
-        id: 'd-1',
-        userId,
-        receiver: 'Rina',
-        status: DeliveryStatus.DELIVERED,
-      });
+    const delivered = {
+      id: 'd-1',
+      userId,
+      receiver: 'Rina',
+      toLat: -6.9,
+      toLng: 107.6,
+      status: DeliveryStatus.DELIVERED,
+      createdAt: new Date('2026-06-01T00:00:00.000Z'),
+    };
+    const photoUrl = 'https://img/pod.jpg';
+
+    it('adds the photo and the notes, and nothing else, to what the handoff recorded', async () => {
+      prisma.delivery.findUnique.mockResolvedValue(delivered);
       prisma.proofOfDelivery.upsert.mockResolvedValue({ id: 'pod-1' });
 
+      // Where the phone is now. Older versions of the app send that along.
       const result = await service.submitProof(userId, 'd-1', {
         photoBase64: 'abc',
         notes: 'left at door',
+        lat: 1,
+        lng: 2,
       });
 
       expect(storage.storePodImage).toHaveBeenCalledWith('d-1', 'abc');
       const arg = prisma.proofOfDelivery.upsert.mock.calls[0][0];
       expect(arg.where).toEqual({ deliveryId: 'd-1' });
-      expect(arg.update.photoUrl).toBe('https://img/pod.jpg');
-      expect(arg.create.photoUrl).toBe('https://img/pod.jpg');
-      expect(arg.create.recipientName).toBe('Rina');
-      expect(arg.create.notes).toBe('left at door');
+      expect(arg.update).toEqual({ photoUrl, notes: 'left at door' });
       expect(result).toEqual({ id: 'pod-1' });
     });
 
-    it('leaves the photo alone when it is not sent along', async () => {
-      prisma.delivery.findUnique.mockResolvedValue({
-        id: 'd-1',
-        userId,
-        receiver: 'Rina',
-        status: DeliveryStatus.DELIVERED,
+    it('leaves the photo and the notes alone when they are not sent along', async () => {
+      prisma.delivery.findUnique.mockResolvedValue(delivered);
+
+      await service.submitProof(userId, 'd-1', {});
+
+      const { update } = prisma.proofOfDelivery.upsert.mock.calls[0][0];
+      expect(update).toEqual({ photoUrl: undefined, notes: undefined });
+    });
+
+    it('still records where and to whom when that failed at the handoff', async () => {
+      prisma.delivery.findUnique.mockResolvedValue(delivered);
+
+      await service.submitProof(userId, 'd-1', {
+        photoBase64: 'abc',
+        lat: 1,
+        lng: 2,
       });
 
-      await service.submitProof(userId, 'd-1', { notes: 'left at door' });
-
-      const arg = prisma.proofOfDelivery.upsert.mock.calls[0][0];
-      expect(arg.update.photoUrl).toBeUndefined();
-      expect(arg.create.photoUrl).toBeUndefined();
+      const { create } = prisma.proofOfDelivery.upsert.mock.calls[0][0];
+      expect(create).toEqual({
+        deliveryId: 'd-1',
+        deliveryCreatedAt: delivered.createdAt,
+        recipientName: 'Rina',
+        lat: -6.9,
+        lng: 107.6,
+        photoUrl,
+      });
     });
 
     it("throws NotFound for another user's delivery", async () => {

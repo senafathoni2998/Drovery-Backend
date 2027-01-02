@@ -48,38 +48,41 @@ export class ProofService {
   }
 
   /**
-   * Owner-submitted proof (e.g. recipient confirms receipt with a photo).
-   * Upserts, because the proof without a photo exists already.
+   * The owner adds a photo and notes to the proof. Where, when and to whom stays as it was
+   * recorded at the handoff: in a dispute, that is not for one side to change.
    */
   async submitProof(userId: string, deliveryId: string, dto: SubmitProofDto) {
     const delivery = await this.requireOwnedDelivery(userId, deliveryId);
 
     // Proof of delivery only means anything once the package actually changed
-    // hands. Ungated, this minted proof for a CANCELED or still-PENDING delivery,
-    // and — because it upserts — let the owner overwrite the lat/lng/recipientName
-    // recorded at the real handoff with their own values, or with nulls. The
-    // sibling RatingService.rate gates the same way.
+    // hands. Ungated, this minted proof for a CANCELED or still-PENDING delivery.
+    // The sibling RatingService.rate gates the same way.
     if (delivery.status !== DeliveryStatus.DELIVERED) {
       throw new AppConflictException('error.delivery.proof.not_delivered', {
         status: delivery.status,
       });
     }
 
-    const data = {
-      // undefined leaves the photo that is there alone
+    const added = {
+      // undefined leaves what is there alone
       photoUrl: dto.photoBase64
         ? await this.storage.storePodImage(deliveryId, dto.photoBase64)
         : undefined,
-      recipientName: dto.recipientName ?? delivery.receiver,
-      lat: dto.lat ?? null,
-      lng: dto.lng ?? null,
-      notes: dto.notes ?? null,
+      notes: dto.notes,
     };
 
     return this.prisma.proofOfDelivery.upsert({
       where: { deliveryId },
-      update: data,
-      create: { deliveryId, deliveryCreatedAt: delivery.createdAt, ...data },
+      update: added,
+      // Only when it could not be recorded at the handoff, which is best-effort.
+      create: {
+        deliveryId,
+        deliveryCreatedAt: delivery.createdAt,
+        recipientName: delivery.receiver,
+        lat: delivery.toLat,
+        lng: delivery.toLng,
+        ...added,
+      },
     });
   }
 
