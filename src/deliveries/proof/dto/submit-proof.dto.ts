@@ -1,10 +1,11 @@
 import { IsNumber, IsOptional, IsString, MaxLength } from 'class-validator';
 
 export class SubmitProofDto {
-  // base64 image or a data: URL (optional — if omitted, the photo stays as it is)
+  // base64 image or a data: URL (optional — if omitted, the photo stays as it is). The route
+  // takes a body of 1 MB, see allowProofPhotos().
   @IsOptional()
   @IsString()
-  @MaxLength(10_000_000)
+  @MaxLength(1_000_000)
   photoBase64?: string;
 
   @IsOptional()

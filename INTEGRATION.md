@@ -112,7 +112,7 @@ All paths are relative to `…/api/v1`. "Public" = mobile sends `skipAuth`.
 | Payment methods | `GET/POST /payment-methods`, `DELETE /payment-methods/{id}`, `PATCH /payment-methods/{id}/default` | jwt | saved-card CRUD |
 | Add card (Stripe PaymentSheet) | `POST /payment-methods/setup-intent`, `POST /payment-methods/sync` | jwt | SetupIntent+ephemeral key for native card entry, then reconcile |
 | (Stripe → server) | `POST /payments/webhook` | public (signed) | PaymentIntent events drive `Payment.status` |
-| Delivery detail (proof card) | `GET /deliveries/{id}/proof`, `POST /deliveries/{id}/proof` | jwt | view / submit proof of delivery (also embedded in `GET /deliveries/{id}`). `photoUrl` is null until the owner adds a photo |
+| Delivery detail (proof card) | `GET /deliveries/{id}/proof`, `POST /deliveries/{id}/proof` | jwt | view / submit proof of delivery (also embedded in `GET /deliveries/{id}`). `photoUrl` is null until the owner adds a photo (at most 1 MB as base64) |
 | Notifications | `GET /notifications`, `GET /notifications/unread-count`, `PATCH /notifications/{id}/read`, `PATCH /notifications/read-all` | jwt | in-app notifications |
 | Notification preferences | `GET/PATCH /notifications/preferences` | jwt | `{pushEnabled,deliveryUpdates,promotions,quietHoursStart,quietHoursEnd}` — gates **push only**; the in-app feed is always recorded. Quiet hours are `[start,end)` hours (wrap-around OK), evaluated in `NOTIFICATIONS_TZ` (default `Asia/Jakarta`); both bounds required together |
 | Help & support | `GET /support/faq` (public), `GET/POST /support/tickets` (jwt) | mixed | FAQ + persisted tickets (ticket list ordered by recency; create seeds the chat thread) |
