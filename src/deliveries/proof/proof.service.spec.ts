@@ -34,7 +34,7 @@ describe('ProofService', () => {
   afterEach(() => jest.clearAllMocks());
 
   describe('createAutoProof', () => {
-    it('creates a proof with a placeholder photo + final coords', async () => {
+    it('records where, when and to whom, and no photo because nobody took one', async () => {
       prisma.proofOfDelivery.findUnique.mockResolvedValue(null);
       prisma.proofOfDelivery.create.mockResolvedValue({ id: 'pod-1' });
 
@@ -45,12 +45,10 @@ describe('ProofService', () => {
         recipientName: 'Budi',
       });
 
-      expect(storage.storePodImage).toHaveBeenCalledWith('d-1', null);
       expect(prisma.proofOfDelivery.create).toHaveBeenCalledWith({
         data: {
           deliveryId: 'd-1',
           deliveryCreatedAt: dca,
-          photoUrl: 'https://img/pod.jpg',
           lat: -6.9,
           lng: 107.6,
           recipientName: 'Budi',
@@ -112,9 +110,26 @@ describe('ProofService', () => {
       expect(storage.storePodImage).toHaveBeenCalledWith('d-1', 'abc');
       const arg = prisma.proofOfDelivery.upsert.mock.calls[0][0];
       expect(arg.where).toEqual({ deliveryId: 'd-1' });
+      expect(arg.update.photoUrl).toBe('https://img/pod.jpg');
+      expect(arg.create.photoUrl).toBe('https://img/pod.jpg');
       expect(arg.create.recipientName).toBe('Rina');
       expect(arg.create.notes).toBe('left at door');
       expect(result).toEqual({ id: 'pod-1' });
+    });
+
+    it('leaves the photo alone when it is not sent along', async () => {
+      prisma.delivery.findUnique.mockResolvedValue({
+        id: 'd-1',
+        userId,
+        receiver: 'Rina',
+        status: DeliveryStatus.DELIVERED,
+      });
+
+      await service.submitProof(userId, 'd-1', { notes: 'left at door' });
+
+      const arg = prisma.proofOfDelivery.upsert.mock.calls[0][0];
+      expect(arg.update.photoUrl).toBeUndefined();
+      expect(arg.create.photoUrl).toBeUndefined();
     });
 
     it("throws NotFound for another user's delivery", async () => {

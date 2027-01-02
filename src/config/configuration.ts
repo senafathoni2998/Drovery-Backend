@@ -125,10 +125,8 @@ export default () => ({
   },
 
   storage: {
-    // When unset, StorageService persists photos inline (data URLs) + placeholders.
+    // When unset, StorageService persists photos inline (data URLs).
     provider: process.env.STORAGE_PROVIDER,
-    placeholderBase:
-      process.env.POD_PLACEHOLDER_BASE ?? 'https://picsum.photos/seed',
   },
 
   mqtt: {
