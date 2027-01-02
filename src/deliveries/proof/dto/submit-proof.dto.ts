@@ -8,15 +8,12 @@ export class SubmitProofDto {
   @MaxLength(1_000_000)
   photoBase64?: string;
 
-  @IsOptional()
-  @IsString()
-  @MaxLength(200)
-  recipientName?: string;
-
+  /** @deprecated Ignored. Older versions of the app send where the phone is. */
   @IsOptional()
   @IsNumber()
   lat?: number;
 
+  /** @deprecated Ignored, like `lat`. */
   @IsOptional()
   @IsNumber()
   lng?: number;
