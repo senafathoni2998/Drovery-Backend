@@ -1,8 +1,11 @@
-import { ExecutionContext, Injectable } from '@nestjs/common';
-import { ThrottlerGuard } from '@nestjs/throttler';
+import { ExecutionContext, HttpStatus, Injectable } from '@nestjs/common';
+import { ThrottlerGuard, type ThrottlerLimitDetail } from '@nestjs/throttler';
+
+import { AppHttpException } from '../exceptions/app-exception';
 
 /**
- * ThrottlerGuard variant that can fully bypass rate limiting for load testing.
+ * ThrottlerGuard variant that answers in the client's language, and that can fully bypass rate
+ * limiting for load testing.
  *
  * The throttler is Redis-backed and SHARED across replicas, so a single k6 IP
  * saturates the per-IP limit in seconds and 2 replicas would show the SAME
@@ -24,5 +27,18 @@ export class LoadTestThrottlerGuard extends ThrottlerGuard {
       return true;
     }
     return super.shouldSkip(context);
+  }
+
+  // The app and the console show this to people. By default it is "ThrottlerException: Too Many
+  // Requests".
+  protected throwThrottlingException(
+    _context: ExecutionContext,
+    { timeToBlockExpire }: ThrottlerLimitDetail,
+  ): Promise<void> {
+    throw new AppHttpException(
+      HttpStatus.TOO_MANY_REQUESTS,
+      'error.rate_limited',
+      { seconds: timeToBlockExpire },
+    );
   }
 }
