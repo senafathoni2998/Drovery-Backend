@@ -17,6 +17,7 @@ import { AppModule } from './app.module';
 import { createValidationPipe } from './common/validation/validation-pipe';
 import { TransformInterceptor } from './common/interceptors/transform.interceptor';
 import { setupSwagger } from './common/swagger';
+import { allowProofPhotos } from './config/body-limit';
 import { trustProxies } from './config/trust-proxy';
 
 async function bootstrap() {
@@ -55,6 +56,9 @@ async function bootstrap() {
         }
       : { origin: '*', methods: 'GET,HEAD,PUT,PATCH,POST,DELETE' },
   );
+
+  // After CORS, so that a browser may read it when a photo is refused.
+  allowProofPhotos(app, prefix);
 
   // Global pipes. The exceptionFactory turns each validation failure into a stable catalog
   // key (validation.<constraint>) + params; AllExceptionsFilter translates it per request.

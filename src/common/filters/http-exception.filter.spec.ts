@@ -127,4 +127,12 @@ describe('AllExceptionsFilter', () => {
     expect(status).toHaveBeenCalledWith(500);
     expect(json.mock.calls[0][0].message).toBe('Internal server error');
   });
+
+  it('keeps the status and the message of a third party that failed to itself', () => {
+    const { host, status, json } = mockHost(req());
+    const error = new Error('no such customer: cus_123');
+    filter.catch(Object.assign(error, { status: 404 }), host);
+    expect(status).toHaveBeenCalledWith(500);
+    expect(json.mock.calls[0][0].message).toBe('Internal server error');
+  });
 });

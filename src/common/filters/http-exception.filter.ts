@@ -14,6 +14,21 @@ import { parseLocale } from '../../i18n/accept-language';
 import type { I18nValidationError } from '../validation/validation-exception.factory';
 
 /**
+ * An error of Express itself, like a body that is too large, is no HttpException. `expose` is how
+ * it says that the client may know its status and its message.
+ */
+function fromExpress(error: unknown): unknown {
+  const { expose, status, message } = (error ?? {}) as {
+    expose?: boolean;
+    status?: number;
+    message?: string;
+  };
+  return expose && status && message
+    ? new HttpException(message, status)
+    : error;
+}
+
+/**
  * Builds the error envelope AND localizes it at the boundary — the single place that holds
  * the request (so it has Accept-Language + the authed user) and the I18nService. An
  * AppException carries a `messageKey` (+ params); validation 400s carry `i18nValidationErrors`
@@ -29,7 +44,8 @@ export class AllExceptionsFilter implements ExceptionFilter {
 
   constructor(private readonly i18n: I18nService) {}
 
-  catch(exception: unknown, host: ArgumentsHost) {
+  catch(thrown: unknown, host: ArgumentsHost) {
+    const exception = fromExpress(thrown);
     const ctx = host.switchToHttp();
     const response = ctx.getResponse();
     const request = ctx.getRequest();
